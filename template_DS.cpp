@@ -75,6 +75,7 @@ void update(int v, int tl, int tr, int l, int r, ST value){
 }
 
 void build(int a[], int v, int tl, int tr){
+	lazy[v] = 0;
 	if(tr == tl) tree[v] = a[tr];
 	else{
 		int tm = (tr + tl)/2;
@@ -142,6 +143,7 @@ ST get(Vertex *v, int tl, int tr, int l, int r){
 
 // Sparse table
 
+// Seed st[0][l..r], then build(l,r). All intervals are inclusive.
 ll st[20][200001];
  
 ll log2_floor(unsigned long long i) {
@@ -153,14 +155,16 @@ ll get_min(int l, int r){
     return min(st[k][l], st[k][r - (1 << k) + 1]);
 }
 
-void build(){
-    for(int k = 1; k < 20; k++)
-        for(int i = 0; i + (1 << k) - 1 <= n; i++)
+void build(int l, int r){
+    for(int k = 1; (1 << k) <= r-l+1; k++)
+        for(int i = l; i + (1 << k) - 1 <= r; i++)
             st[k][i] = min(st[k-1][i], st[k-1][i + (1 << (k-1))]);
 }
 
 
-// 2D Sparse table
+// 2D Sparse table: copy log2_floor from above.
+// Seed stt[0][0][1..n][1..m]. Queries are inclusive and 1-based.
+// The table reserves about 382 MiB.
 
 int n, m, stt[10][10][1001][1001];
 
@@ -180,8 +184,8 @@ int get(int il, int jl, int ir, int jr){
     int kw = log2_floor(ir-il+1);
     int kl = log2_floor(jr-jl+1);
     return max(
-        max(stt[kw][il][kl][jl], stt[kw][il][kl][jr-(1<<kl)+1]),
-        max(stt[kw][ir-(1<<kw)+1][kl][jl], stt[kw][ir-(1<<kw)+1][kl][jr-(1<<kl)+1])
+        max(stt[kw][kl][il][jl], stt[kw][kl][il][jr-(1<<kl)+1]),
+        max(stt[kw][kl][ir-(1<<kw)+1][jl], stt[kw][kl][ir-(1<<kw)+1][jr-(1<<kl)+1])
     );
 }
 

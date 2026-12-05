@@ -40,13 +40,18 @@ ld dot(pt a, pt b){
 }
 
 ld cross(pt a, pt b){
-    return (conj(a)*b).y;
+    ld p = a.x*b.y, q = a.y*b.x, c = p-q;
+    if(a.x == 0 || a.y == 0 || b.x == 0 || b.y == 0) return c;
+    if(abs(c) > 4*numeric_limits<ld>::epsilon()*max(abs(p),abs(q))) return c;
+    // Keep the low bits of the products when they nearly cancel.
+    return fma(a.x,b.y,-q) + fma(-a.y,b.x,q);
 }
 
-// 1 = left, -1 = right, 0 = collinear (distance tolerance)
+// 1 = left, -1 = right, 0 = collinear. No EPS cutoff for turns.
+// Use finite coordinates. Input and coordinate differences must retain enough precision.
 int orientation(pt a, pt b, pt c){
-    if(sameP(a,b)) return 0;
-    return sgn(cross((b-a)/abs(b-a), c-a));
+    ld turn = cross(b-a,c-a);
+    return (turn > 0) - (turn < 0);
 }
 
 ld p2pdist(pt a, pt b){
@@ -58,7 +63,7 @@ ld p2pdistSq(pt a, pt b){
 }
 
 pt unitV(pt a){
-    if(abs(a) <= EPS) return {0,0};
+    if(a == pt{}) return {0,0};
     return a/abs(a);
 }
 
@@ -67,7 +72,7 @@ pt perpV(pt a){
 }
 
 pt midpoint(pt a, pt b){
-    return (a+b)/2.L;
+    return a/2.L + b/2.L;
 }
 
 pt rotatedP(pt a, ld angle, pt b = {0,0}){
@@ -87,7 +92,7 @@ ld degToRad(ld a){return a*PI/180;}
 ld radToDeg(ld a){return a*180/PI;}
 
 pt projPV(pt a, pt d){
-    if(abs(d) <= EPS) return {0,0};
+    if(d == pt{}) return {0,0};
     pt u = unitV(d);
     return dot(a,u)*u;
 }
@@ -102,11 +107,11 @@ line segmentFromPoints(pt a, pt b){
 }
 
 bool parallel(line l1, line l2){
-    return abs(l1.d) > EPS && abs(l2.d) > EPS && abs(cross(unitV(l1.d),unitV(l2.d))) <= EPS;
+    return l1.d != pt{} && l2.d != pt{} && cross(l1.d,l2.d) == 0;
 }
 
 bool perpendicular(line l1, line l2){
-    return abs(l1.d) > EPS && abs(l2.d) > EPS && abs(dot(unitV(l1.d),unitV(l2.d))) <= EPS;
+    return l1.d != pt{} && l2.d != pt{} && abs(dot(unitV(l1.d),unitV(l2.d))) <= EPS;
 }
 
 ld PlineRelation(pt a, line l){
@@ -118,19 +123,21 @@ pt projPline(pt a, line l){
 }
 
 pt reflectedP(pt a, line l){
-    return 2.L*projPline(a,l)-a;
+    return l.a + (2.L*projPV(a-l.a,l.d)-(a-l.a));
 }
 
 ld p2linedist(pt a, line l){
-    return abs(a-projPline(a,l));
+    if(l.d == pt{}) return abs(a-l.a);
+    return abs(PlineRelation(a,l))/abs(l.d);
 }
 
+// Approximate membership, within EPS in distance units.
 bool pOnLine(pt a, line l){
     return p2linedist(a,l) <= EPS;
 }
 
 bool pOnSegment(pt a, line l){
-    if(abs(l.d) <= EPS) return sameP(a,l.a);
+    if(l.d == pt{}) return sameP(a,l.a);
     if(!pOnLine(a,l)) return false;
     ld t = dot(a-l.a,unitV(l.d));
     return t >= -EPS && t <= abs(l.d)+EPS;
@@ -141,9 +148,12 @@ bool pOnObject(pt a, line l){
 }
 
 pt closestPonSegment(pt a, line l){
-    if(abs(l.d) <= EPS) return l.a;
-    ld t = dot(a-l.a,l.d)/norm(l.d);
-    return l.a + clamp(t,0.L,1.L)*l.d;
+    if(l.d == pt{}) return l.a;
+    pt u = unitV(l.d);
+    ld t = dot(a-l.a,u);
+    if(t <= 0) return l.a;
+    if(t >= abs(l.d)) return l.a+l.d;
+    return l.a+t*u;
 }
 
 ld p2segmentdist(pt a, line l){
@@ -154,38 +164,48 @@ ld p2objectdist(pt a, line l){
     return l.finite ? p2segmentdist(a,l) : p2linedist(a,l);
 }
 
+bool inSegmentBounds(pt p, pt a, pt b){
+    return min(a.x,b.x) <= p.x && p.x <= max(a.x,b.x) &&
+           min(a.y,b.y) <= p.y && p.y <= max(a.y,b.y);
+}
+
+// Lexicographic bounds of two collinear segments. If hi < lo, they are disjoint.
+pair<pt,pt> overlapBounds(line l1, line l2){
+    pt a = l1.a, b = l1.a+l1.d, c = l2.a, d = l2.a+l2.d;
+    if(cmp(b,a)) swap(a,b);
+    if(cmp(d,c)) swap(c,d);
+    return {max(a,c,cmp),min(b,d,cmp)};
+}
+
 // 0 = none, 1 = one point, 2 = overlap or infinitely many
-// p is only meaningful when the return value is 1
+// p is only meaningful when the return value is 1. Tests use represented coordinates.
 int lineIntersect(line l1, line l2, pt &p){
-    if(abs(l1.d) <= EPS){
+    if(l1.d == pt{}){
         p = l1.a;
-        return pOnObject(p,l2);
+        if(l2.d == pt{}) return p == l2.a;
+        return PlineRelation(p,l2) == 0 &&
+               (!l2.finite || inSegmentBounds(p,l2.a,l2.a+l2.d));
     }
-    if(abs(l2.d) <= EPS){
-        p = l2.a;
-        return pOnObject(p,l1);
-    }
-    pt u = unitV(l1.d), v = unitV(l2.d);
-    ld c = cross(u,v);
-    if(abs(c) <= EPS){
-        if(!pOnLine(l2.a,l1)) return 0;
-        if(!l1.finite && !l2.finite) return 2;
+    if(l2.d == pt{}) return lineIntersect(l2,l1,p);
+
+    pt dif = l2.a-l1.a;
+    ld c = cross(l1.d,l2.d);
+    if(c == 0){
+        if(cross(l1.d,dif) != 0) return 0;
         if(!l1.finite || !l2.finite) return 2;
-        ld a = dot(l2.a-l1.a,u), b = dot(l2.a+l2.d-l1.a,u);
-        if(a > b) swap(a,b);
-        ld lo = max(0.L,a), hi = min(abs(l1.d),b);
-        if(lo > hi+EPS) return 0;
-        if(hi-lo <= EPS){
-            p = l1.a + (lo+hi)/2.L*u;
+        auto [lo,hi] = overlapBounds(l1,l2);
+        if(cmp(hi,lo)) return 0;
+        if(lo == hi){
+            p = lo;
             return 1;
         }
         return 2;
     }
-    ld t = cross(l2.a-l1.a,v)/c;
-    ld s = cross(l2.a-l1.a,u)/c;
-    p = l1.a+t*u;
-    if(l1.finite && (t < -EPS || t > abs(l1.d)+EPS)) return 0;
-    if(l2.finite && (s < -EPS || s > abs(l2.d)+EPS)) return 0;
+    ld t = cross(dif,l2.d), u = cross(dif,l1.d);
+    if(c < 0) c = -c, t = -t, u = -u;
+    if(l1.finite && (t < 0 || t > c)) return 0;
+    if(l2.finite && (u < 0 || u > c)) return 0;
+    p = l1.a + (t/c)*l1.d;
     return 1;
 }
 
@@ -202,10 +222,9 @@ vector<pt> segmentIntersection(line l1, line l2){
     int t = lineIntersect(l1,l2,p);
     if(t == 0) return {};
     if(t == 1) return {p};
-    pt u = unitV(l1.d);
-    ld a = dot(l2.a-l1.a,u), b = dot(l2.a+l2.d-l1.a,u);
-    if(a > b) swap(a,b);
-    return {l1.a+max(0.L,a)*u,l1.a+min(abs(l1.d),b)*u};
+    auto [lo,hi] = overlapBounds(l1,l2);
+    if(cmp(l1.a+l1.d,l1.a)) swap(lo,hi);
+    return {lo,hi};
 }
 
 ld segment2segmentdist(line l1, line l2){
@@ -215,12 +234,13 @@ ld segment2segmentdist(line l1, line l2){
 }
 
 ld line2linedist(line l1, line l2){
+    if(l1.d == pt{}) return p2objectdist(l1.a,l2);
+    if(l2.d == pt{}) return p2objectdist(l2.a,l1);
     pt p;
     if(lineIntersect(l1,l2,p)) return 0;
     if(l1.finite && l2.finite) return segment2segmentdist(l1,l2);
     if(l1.finite) return min(p2linedist(l1.a,l2),p2linedist(l1.a+l1.d,l2));
     if(l2.finite) return min(p2linedist(l2.a,l1),p2linedist(l2.a+l2.d,l1));
-    if(abs(l1.d) <= EPS) return p2linedist(l1.a,l2);
     return p2linedist(l2.a,l1);
 }
 
@@ -239,16 +259,18 @@ pt centroid(pt a, pt b, pt c){
 
 // false for collinear points
 bool circumcircle(pt a, pt b, pt c, circle &res){
-    pt p;
-    if(lineIntersect(perpendicularBisector(a,b),perpendicularBisector(a,c),p) != 1 || orientation(a,b,c) == 0) return false;
-    res = {p,abs(p-a)};
+    pt u = b-a, v = c-a;
+    ld d = 2*cross(u,v);
+    if(d == 0) return false;
+    pt p = (norm(v)*perpV(u)-norm(u)*perpV(v))/d;
+    res = {a+p,abs(p)};
     return true;
 }
 
 bool incircle(pt a, pt b, pt c, circle &res){
     if(orientation(a,b,c) == 0) return false;
     ld A = abs(b-c), B = abs(a-c), C = abs(a-b);
-    pt p = (A*a+B*b+C*c)/(A+B+C);
+    pt p = a + (B*(b-a)+C*(c-a))/(A+B+C);
     res = {p,2*TriangleArea(a,b,c)/(A+B+C)};
     return true;
 }
@@ -280,11 +302,9 @@ int PpolygonRelation(pt a, const vector<pt> &polygon){
     int n = polygon.size();
     for(int i = 0; i < n; i++){
         pt b = polygon[i], c = polygon[(i+1)%n];
-        if(pOnSegment(a,segmentFromPoints(b,c))) return 0;
-        if((b.y > a.y) != (c.y > a.y)){
-            ld dst = (b.x-a.x)+(a.y-b.y)*(c.x-b.x)/(c.y-b.y);
-            if(dst > 0) res = !res;
-        }
+        int t = orientation(b,c,a);
+        if(t == 0 && inSegmentBounds(a,b,c)) return 0;
+        if((b.y > a.y) != (c.y > a.y) && (t > 0) == (c.y > b.y)) res = !res;
     }
     return res ? 1 : -1;
 }
@@ -294,6 +314,7 @@ bool PinPolygon(pt a, const vector<pt> &polygon, bool boundary = true){
     return t == 1 || (boundary && t == 0);
 }
 
+// Requires a simple polygon in cyclic order. Allows collinear edge points.
 bool isConvex(const vector<pt> &polygon){
     int n = polygon.size();
     if(n < 3) return false;
@@ -307,7 +328,7 @@ bool isConvex(const vector<pt> &polygon){
     return pos || neg;
 }
 
-// CCW, no repeated first point; removes collinear boundary points
+// Sorts and deduplicates points in place. Returns a CCW hull without collinear edge points.
 vector<pt> convexHull(vector<pt> &points){
     sort(All(points),cmp);
     points.erase(unique(All(points)),points.end());
@@ -338,8 +359,8 @@ int PconvexRelation(pt a, const vector<pt> &polygon){
     pt o = polygon[0];
     int l = orientation(o,polygon[1],a), r = orientation(o,polygon.back(),a);
     if(l < 0 || r > 0) return -1;
-    if(l == 0) return pOnSegment(a,segmentFromPoints(o,polygon[1])) ? 0 : -1;
-    if(r == 0) return pOnSegment(a,segmentFromPoints(o,polygon.back())) ? 0 : -1;
+    if(l == 0) return inSegmentBounds(a,o,polygon[1]) ? 0 : -1;
+    if(r == 0) return inSegmentBounds(a,o,polygon.back()) ? 0 : -1;
     int lo = 1, hi = n-1;
     while(hi-lo > 1){
         int mid = (lo+hi)/2;
@@ -347,7 +368,7 @@ int PconvexRelation(pt a, const vector<pt> &polygon){
         else hi = mid;
     }
     int t = orientation(polygon[lo],polygon[hi],a);
-    if(t == 0) return pOnSegment(a,segmentFromPoints(polygon[lo],polygon[hi])) ? 0 : -1;
+    if(t == 0) return inSegmentBounds(a,polygon[lo],polygon[hi]) ? 0 : -1;
     return t;
 }
 
@@ -368,17 +389,16 @@ ld convexDiameter(const vector<pt> &hull){
     return sqrt(ans);
 }
 
-// clips a polygon to the left of an infinite directed line
+// Clips a convex polygon to the closed left half-plane of an infinite directed line.
 vector<pt> cutPolygon(const vector<pt> &polygon, line l){
     vector<pt> res;
-    if(abs(l.d) <= EPS) return polygon;
+    if(l.d == pt{}) return polygon;
     int n = polygon.size();
-    pt u = unitV(l.d);
     for(int i = 0; i < n; i++){
         pt a = polygon[i], b = polygon[(i+1)%n];
-        ld A = cross(u,a-l.a), B = cross(u,b-l.a);
-        if(A >= -EPS) res.pb(a);
-        if(sgn(A)*sgn(B) == -1) res.pb(a + A/(A-B)*(b-a));
+        ld A = PlineRelation(a,l), B = PlineRelation(b,l);
+        if(A >= 0) res.pb(a);
+        if((A < 0 && B > 0) || (A > 0 && B < 0)) res.pb(a + A/(A-B)*(b-a));
     }
     return res;
 }
@@ -394,21 +414,23 @@ int PcircleRelation(pt a, circle c){
 
 vector<pt> circleLineIntersect(circle c, line l){
     vector<pt> res;
-    if(abs(l.d) <= EPS){
-        if(PcircleRelation(l.a,c) == 0) res.pb(l.a);
+    if(l.d == pt{}){
+        if(abs(l.a-c.O) == c.r) res.pb(l.a);
         return res;
     }
-    pt p = projPline(c.O,l);
-    ld d = abs(c.O-p);
-    if(d > c.r+EPS) return res;
-    if(abs(c.r-d) <= EPS) res.pb(p);
-    else{
-        ld dst = sqrt(max(0.L,(c.r-d)*(c.r+d)));
-        pt diff = dst*unitV(l.d);
-        res.pb(p+diff);
-        res.pb(p-diff);
-    }
-    if(l.finite) res.erase(remove_if(All(res),[&](pt a){return !pOnSegment(a,l);}),res.end());
+    ld len = abs(l.d);
+    pt u = l.d/len;
+    ld t = dot(c.O-l.a,u), d = p2linedist(c.O,l);
+    if(d > c.r) return res;
+    ld h = sqrt((c.r-d)*(c.r+d));
+    pt mid = c.O - (PlineRelation(c.O,l)/len)*perpV(u);
+    auto add = [&](ld off){
+        ld at = t+off;
+        if(!l.finite || (-EPS <= at && at <= len+EPS)) res.pb(mid+off*u);
+    };
+    add(h);
+    if(h > 0) add(-h);
+    if(res.size() == 2 && res[0] == res[1]) res.pop_back();
     return res;
 }
 
@@ -416,51 +438,72 @@ bool sameCircle(circle c1, circle c2){
     return sameP(c1.O,c2.O) && abs(c1.r-c2.r) <= EPS;
 }
 
-// empty also for identical positive-radius circles (check sameCircle)
-vector<pt> circleCircleIntersect(circle c1, circle c2){
-    ld d = abs(c1.O-c2.O);
-    if(d <= EPS){
-        if(c1.r <= EPS && c2.r <= EPS) return {c1.O};
-        return {};
-    }
-    if(d > c1.r+c2.r+EPS || d < abs(c1.r-c2.r)-EPS) return {};
-    ld a = ((c1.r-c2.r)*(c1.r+c2.r)+d*d)/(2*d);
-    pt u = unitV(c2.O-c1.O);
-    pt mid = c1.O+a*u;
-    if(abs(d-c1.r-c2.r) <= EPS || abs(d-abs(c1.r-c2.r)) <= EPS) return {mid};
-    ld h = sqrt(max(0.L,(c1.r-a)*(c1.r+a)));
-    pt perp = h*perpV(u);
-    if(h <= EPS) return {mid};
-    return {mid+perp,mid-perp};
+// Half-chord for intersecting circles. d > 0, gaps are nonnegative.
+ld circleHalfChord(ld d, ld A, ld B, ld innerGap, ld outerGap){
+    ld v = (innerGap/d)*(1 + abs(A-B)/d);
+    return sqrt(v)*sqrt(outerGap)*sqrt(A+B+d)/2.L;
 }
 
-// points where tangents from a touch c (positive radius)
+// Empty also means coincident positive-radius circles. Compare centers and radii exactly for that case.
+vector<pt> circleCircleIntersect(circle c1, circle c2){
+    pt dif = c2.O-c1.O;
+    ld d = abs(dif), A = c1.r, B = c2.r;
+    if(d == 0){
+        if(A == 0 && B == 0) return {c1.O};
+        return {};
+    }
+    ld innerGap = d-abs(A-B), outerGap = min(A,B)-(d-max(A,B));
+    if(innerGap < 0 || outerGap < 0) return {};
+    ld a = (d + ((A-B)/d)*(A+B))/2.L;
+    pt u = dif/d, mid = c1.O+a*u;
+    ld h = circleHalfChord(d,A,B,innerGap,outerGap);
+    pt off = h*perpV(u);
+    if(mid+off == mid-off) return {mid};
+    return {mid+off,mid-off};
+}
+
+// Points where tangents from a touch c. Radius must be positive.
 vector<pt> tangentPoints(pt a, circle c){
     ld d = abs(a-c.O);
-    if(d < c.r-EPS || d <= EPS || c.r <= EPS) return {};
-    if(abs(d-c.r) <= EPS) return {c.O+c.r*unitV(a-c.O)};
-    ld angle = acos(clamp(c.r/d,-1.L,1.L));
-    pt p = c.O+c.r*unitV(a-c.O);
-    return {rotatedP(p,angle,c.O),rotatedP(p,-angle,c.O)};
+    if(d < c.r || c.r <= 0) return {};
+    pt u = (a-c.O)/d;
+    if(d == c.r) return {a};
+    ld t = c.r/d;
+    pt mid = c.O+(c.r*t)*u;
+    pt off = (c.r*sqrt(((d-c.r)/d)*(1+t)))*perpV(u);
+    if(mid+off == mid-off) return {mid};
+    return {mid+off,mid-off};
 }
 
 ld sectorArea(circle c, ld angle){return c.r*c.r*angle/2.L;}
 ld arcLength(circle c, ld angle){return c.r*angle;}
 
-ld circleOverlapArea(circle c1, circle c2){
-    ld d = abs(c1.O-c2.O), a = c1.r, b = c2.r;
-    if(d >= a+b) return 0;
-    if(d <= abs(a-b) || d <= EPS) return PI*min(a,b)*min(a,b);
-    ld A = 2*acos(clamp((d*d+a*a-b*b)/(2*d*a),-1.L,1.L));
-    ld B = 2*acos(clamp((d*d+b*b-a*a)/(2*d*b),-1.L,1.L));
-    return max(0.L,(a*a*(A-sin(A))+b*b*(B-sin(B)))/2.L);
+// Sector minus triangle for a circular segment. angle is the full central angle.
+ld circleSegmentArea(ld r, ld angle){
+    ld v = angle-sin(angle);
+    if(angle < 0.01L){
+        ld t = angle*angle;
+        v = angle*t*(1.L/6-t/120+t*t/5040);
+    }
+    return r*r*v/2.L;
 }
 
-// minimum enclosing circle, expected O(n), randomized incremental
+ld circleOverlapArea(circle c1, circle c2){
+    ld d = abs(c1.O-c2.O), A = c1.r, B = c2.r;
+    ld innerGap = d-abs(A-B), outerGap = min(A,B)-(d-max(A,B));
+    if(outerGap <= 0) return 0;
+    if(innerGap <= 0) return PI*min(A,B)*min(A,B);
+    ld off = ((A-B)/d)*(A+B);
+    ld h = circleHalfChord(d,A,B,innerGap,outerGap);
+    return circleSegmentArea(A,2*atan2(h,(d+off)/2.L)) +
+           circleSegmentArea(B,2*atan2(h,(d-off)/2.L));
+}
+
 circle diameterCircle(pt a, pt b){
     return {midpoint(a,b),abs(a-b)/2.L};
 }
 
+// Circle through three points. For a collinear triple, use the longest diameter.
 circle circleFrom3Points(pt a, pt b, pt c){
     circle res;
     if(circumcircle(a,b,c,res)) return res;
@@ -470,19 +513,27 @@ circle circleFrom3Points(pt a, pt b, pt c){
     return res;
 }
 
+// Minimum enclosing circle, randomized. Expected O(n), worst-case O(n^3).
 circle minEnclosingCircle(vector<pt> points){
     if(points.empty()) return {{0,0},0};
     mt19937 rng(chrono::steady_clock::now().time_since_epoch().count());
     shuffle(All(points),rng);
     circle c = {points[0],0};
     int n = points.size();
-    for(int i = 0; i < n; i++) if(PcircleRelation(points[i],c) == -1){
+    auto outside = [&](pt a){
+        ld d = abs(a-c.O);
+        return d-c.r > 8*numeric_limits<ld>::epsilon()*max(d,c.r);
+    };
+    for(int i = 0; i < n; i++) if(outside(points[i])){
         c = {points[i],0};
-        for(int j = 0; j < i; j++) if(PcircleRelation(points[j],c) == -1){
+        for(int j = 0; j < i; j++) if(outside(points[j])){
             c = diameterCircle(points[i],points[j]);
-            for(int k = 0; k < j; k++) if(PcircleRelation(points[k],c) == -1)
+            for(int k = 0; k < j; k++) if(outside(points[k]))
                 c = circleFrom3Points(points[i],points[j],points[k]);
         }
     }
+    for(pt a: points) c.r = max(c.r,abs(a-c.O));
     return c;
 }
+
+// If the coordinate macros clash with other snippets, undefine x and y after this section.
