@@ -88,7 +88,6 @@ vector<int> dijkstra(vector<vector<pair<int,int>>>& adj, int src) {
     return dist;
 }
 
-// 
 // deg(v) even & graph connected(except isolated nodes) -> Euler circuit
 // deg(v) odd for exactly 2 & graph connected -> Euler path
 // O(V+E) // fills start by ref, returns {} if no path/circuit exists
