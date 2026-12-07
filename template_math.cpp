@@ -10,7 +10,7 @@
 #define INF 9223372036854775807
 using namespace std;
 
-const int MAXN = 1000005; 
+const int MAXN = 1000006; 
 const ll MOD = 1000000007; // Change to 998244353 if needed
 
 // =========================================================================
