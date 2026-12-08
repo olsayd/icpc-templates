@@ -106,6 +106,11 @@ ll query(ll t[], int i){
     return sum;
 }
 
+ll query(ll t[], int l, int r) {
+    if(l == 0) return query(t, r);
+    return query(t, r) - query(t, l-1);
+}
+
 
 // Presistent segment tree
 
