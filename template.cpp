@@ -7,7 +7,6 @@
 #define pb push_back
 #define TLE ios_base::sync_with_stdio(false);cin.tie(NULL)
 #define All(v) v.begin(),v.end()
-#define INF 9223372036854775807
 using namespace std;
 
 int main(){
